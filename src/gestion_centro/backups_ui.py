@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QPushButton, QLabel, QListWidget, QMessageBox,
     QFileDialog, QHBoxLayout,
 )
-from gestion_centro.persistence.backups import create_backup, verify_backup, sync_pending_backups, restore_backup
+from gestion_centro.persistence.backups import create_backup, verify_backup, sync_pending_backups, restore_backup, restoration_pending
 from gestion_centro.persistence.database import session_scope
 from gestion_centro.auth.models import AccessAudit, UserAccount
 
@@ -137,9 +137,13 @@ class BackupDialog(ResizableDialog):
             QMessageBox.information(self, "Restauración completada",
                 "La restauración ha finalizado. La copia previa se conserva en la carpeta de backups. "
                 "Reinicia la aplicación y comprueba los expedientes y documentos.")
-            self.refresh()
+            from PySide6.QtWidgets import QApplication
+            QApplication.quit()
         except Exception as exc:
             QMessageBox.critical(self, "Restauración cancelada", str(exc))
+            if restoration_pending(self.paths):
+                from PySide6.QtWidgets import QApplication
+                QApplication.quit()
 
     def sync_usb(self):
         directory = QFileDialog.getExistingDirectory(self, "Seleccionar carpeta del USB")

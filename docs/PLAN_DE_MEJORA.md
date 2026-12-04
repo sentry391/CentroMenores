@@ -18,7 +18,7 @@ Objetivo: facilitar el trabajo diario de los educadores y el acceso a la informa
 ## Fase 1 — seguimiento
 
 - [ ] MIG-01: copia previa verificada antes de modificar un esquema existente. Implementación inicial y pruebas de regresión incorporadas; ejecución y validación Windows pendientes.
-- [ ] BKP-01: recuperación persistente de restauraciones interrumpidas.
+- [ ] BKP-01: recuperación persistente de restauraciones interrumpidas. Implementación inicial y pruebas incorporadas; validación pendiente.
 - [ ] BKP-02: restauración compatible con versiones anteriores.
 - [ ] BKP-04: validación de nombres ZIP en Windows.
 - [ ] BKP-05/06: periodicidad y conservación de copias pendientes.

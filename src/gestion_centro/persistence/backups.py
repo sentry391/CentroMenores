@@ -258,12 +258,72 @@ def sync_pending_backups(paths: DataPaths, external_root: Path) -> list[Path]:
     return completed
 
 
+
+def restoration_pending(paths: DataPaths) -> bool:
+    return (paths.root / ".restore-pending.json").exists()
+
+
+def _mark_restore_pending(paths: DataPaths, backup: Path) -> None:
+    marker = paths.root / ".restore-pending.json"
+    if marker.exists():
+        raise RuntimeError("Existe una restauración pendiente de recuperación")
+    temporary = marker.with_suffix(".tmp")
+    with temporary.open("w", encoding="utf-8") as stream:
+        json.dump({"backup": backup.name}, stream)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(temporary, marker)
+
+
+def _clear_restore_pending(paths: DataPaths) -> None:
+    (paths.root / ".restore-pending.json").unlink(missing_ok=True)
+
+
+def recover_interrupted_restore(paths: DataPaths) -> bool:
+    """Roll back to the verified pre-operation snapshot before opening SQLite.
+
+    Keep the marker until all replacements succeed. Repeating recovery after
+    another interruption is safe because the original ZIP is never modified.
+    The caller must hold the application instance lock.
+    """
+    marker = paths.root / ".restore-pending.json"
+    if not marker.exists():
+        return False
+    payload = json.loads(marker.read_text(encoding="utf-8"))
+    name = payload.get("backup") if isinstance(payload, dict) else None
+    if (not isinstance(name, str) or not name.startswith("pre_operation-")
+            or not name.endswith(".zip") or Path(name).name != name
+            or not _safe_archive_name(name)):
+        raise ValueError("Registro de recuperación no válido")
+    archive = paths.backups / name
+    verify_backup(archive)
+    with tempfile.TemporaryDirectory(prefix="centro-recovery-", dir=paths.root) as temp:
+        stage = Path(temp)
+        with zipfile.ZipFile(archive) as bundle:
+            for info in bundle.infolist():
+                target = stage.joinpath(*PurePosixPath(info.filename).parts)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with bundle.open(info) as source, target.open("wb") as destination:
+                    shutil.copyfileobj(source, destination)
+        for label, live in (("documents", paths.documents), ("images", paths.images)):
+            prepared = stage / label
+            prepared.mkdir(exist_ok=True)
+            if live.exists():
+                os.replace(live, stage / ("discard-" + label))
+            os.replace(prepared, live)
+        os.replace(stage / "database" / "centro.db", paths.database)
+    _clear_restore_pending(paths)
+    return True
+
+
 def restore_backup(paths: DataPaths, archive: Path) -> Path:
     """Restaura un conjunto completo tras validar y conservar el estado actual.
 
     Conserva los registros de auditoría actuales que no existan en la copia.
     Rechaza copias cuyo esquema no sea compatible con la base instalada.
     """
+    if restoration_pending(paths):
+        raise RuntimeError("Existe una restauración pendiente de recuperación")
     manifest = verify_backup(archive)
     ensure_data_directories(paths)
     # La copia previa es obligatoria y queda verificada antes de tocar nada.
@@ -335,6 +395,7 @@ def restore_backup(paths: DataPaths, archive: Path) -> Path:
             (paths.documents, backup_hold / "documents", staged_docs),
             (paths.images, backup_hold / "images", staged_images),
         ]
+        _mark_restore_pending(paths, pre_restore)
         moved = []
         installed = []
         try:
@@ -370,5 +431,7 @@ def restore_backup(paths: DataPaths, archive: Path) -> Path:
                     f"{pre_restore.name} y solicita recuperación técnica. "
                     + "; ".join(rollback_errors)
                 ) from original_error
+            _clear_restore_pending(paths)
             raise
+        _clear_restore_pending(paths)
     return pre_restore
