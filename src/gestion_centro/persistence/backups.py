@@ -344,6 +344,23 @@ def restore_backup(paths: DataPaths, archive: Path) -> Path:
         staged_db = stage / "database" / "centro.db"
         if not staged_db.is_file():
             raise ValueError("La copia no contiene la base de datos")
+        # Migrate only the extracted copy, with no SQLite handles held open.
+        def schema_revision(database: Path) -> str:
+            with closing(sqlite3.connect(database)) as connection:
+                try:
+                    rows = connection.execute("SELECT version_num FROM alembic_version").fetchall()
+                except sqlite3.Error as exc:
+                    raise ValueError("No se puede verificar la versión de esquema") from exc
+                if len(rows) != 1 or not isinstance(rows[0][0], str) or not rows[0][0]:
+                    raise ValueError("No se puede verificar la versión de esquema")
+                return rows[0][0]
+
+        source_version = schema_revision(staged_db)
+        target_version = schema_revision(paths.database)
+        if source_version != target_version:
+            from gestion_centro.persistence.migrations import upgrade_restored_database
+            upgrade_restored_database(staged_db, source_version, target_version)
+
         with closing(sqlite3.connect(staged_db)) as restored, closing(sqlite3.connect(paths.database)) as current:
             restored_check = restored.execute("PRAGMA integrity_check").fetchone()[0]
             if restored_check != "ok":

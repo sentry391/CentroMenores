@@ -110,7 +110,7 @@ class BackupDialog(ResizableDialog):
             self, "Restauración integral",
             "Se sustituirán la base de datos, documentos e imágenes por el contenido de la copia. "
             "Antes se creará una copia previa automática. La auditoría actual se conservará. "
-            "La versión del esquema debe coincidir. Cierra cualquier otra instancia. ¿Continuar?",
+            "Las copias de versiones anteriores compatibles se migrarán antes de restaurar. Cierra cualquier otra instancia. ¿Continuar?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No)
         if answer != QMessageBox.StandardButton.Yes:

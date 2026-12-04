@@ -60,3 +60,34 @@ def upgrade_database_with_backup(engine: Engine, paths: DataPaths) -> Path | Non
         backup = create_backup(paths, kind="pre_operation")
     upgrade_database(engine)
     return backup
+
+
+def upgrade_restored_database(database: Path, source: str, target: str) -> None:
+    """Upgrade only a staged copy along a known ancestor path to the installed head."""
+    from gestion_centro.persistence.database import build_engine
+
+    config = _migration_config()
+    scripts = ScriptDirectory.from_config(config)
+    try:
+        if target != scripts.get_current_head():
+            raise ValueError("La base instalada no está en la revisión actual")
+        ancestors = {revision.revision for revision in scripts.iterate_revisions(target, "base")}
+        if source not in ancestors or source == target:
+            raise ValueError("La revisión de origen no es anterior y compatible")
+    except Exception as exc:
+        raise ValueError("La copia tiene una versión de esquema distinta o desconocida") from exc
+    engine = build_engine(database)
+    try:
+        with engine.connect() as connection:
+            if MigrationContext.configure(connection).get_current_heads() != (source,):
+                raise ValueError("La revisión de la copia no coincide")
+        upgrade_database(engine)
+        with engine.connect() as connection:
+            if MigrationContext.configure(connection).get_current_heads() != (target,):
+                raise ValueError("La migración de la copia no alcanzó la revisión esperada")
+            if connection.exec_driver_sql("PRAGMA integrity_check").scalar() != "ok":
+                raise ValueError("La copia migrada no supera la comprobación de integridad")
+            if connection.exec_driver_sql("PRAGMA foreign_key_check").first() is not None:
+                raise ValueError("La copia migrada contiene relaciones inválidas")
+    finally:
+        engine.dispose()
