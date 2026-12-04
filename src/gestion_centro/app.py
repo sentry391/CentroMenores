@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import sys
+import sqlite3
+import zipfile
 from datetime import datetime, timezone
 import hashlib
 import mimetypes
@@ -43,7 +45,7 @@ from gestion_centro.domain.documents import PersonalDocument
 from gestion_centro.domain.documents_service import register_document, list_documents, list_document_stays, update_document_metadata
 from gestion_centro.operations_ui import AuthorizationsDialog, OutingsDialog
 from gestion_centro.backups_ui import BackupDialog
-from gestion_centro.persistence.backups import create_backup, recover_interrupted_restore, restoration_pending
+from gestion_centro.persistence.backups import create_backup, recover_interrupted_restore, restoration_pending, ensure_daily_backup
 from gestion_centro.care_ui import EducationDialog, HealthDialog
 from gestion_centro.expedientes_ui import ExpedientesDialog
 from gestion_centro.maintenance_ui import MaintenanceDialog
@@ -1616,15 +1618,23 @@ def main() -> int:
             instance_lock.unlock()
             return 1
 
-    # Copia diaria local: una por día UTC. La sincronización externa queda pendiente
-    # hasta que el administrador conecte la unidad USB desde la interfaz.
-    daily_stamp = datetime.now(timezone.utc).strftime("%Y%m%d")
-    if not any(paths.backups.glob(f"daily-{daily_stamp}T*.zip")):
-        try:
-            create_backup(paths, kind="daily")
-        except (OSError, ValueError) as exc:
-            QMessageBox.warning(None, "Copia diaria no creada",
-                f"No se pudo completar la copia diaria. Comprueba el espacio y los permisos.\n{exc}")
+    # Keep daily backups serialized with GUI writes; never run during a modal dialog.
+    last_backup_day = None
+
+    def check_daily_backup():
+        nonlocal last_backup_day
+        now = datetime.now(timezone.utc)
+        day = now.date()
+        if last_backup_day == day or restoration_pending(paths):
+            return
+        ensure_daily_backup(paths, now=now)
+        last_backup_day = day
+
+    try:
+        check_daily_backup()
+    except (OSError, ValueError, sqlite3.Error, zipfile.BadZipFile, RuntimeError) as exc:
+        QMessageBox.warning(None, "Copia diaria no creada",
+            f"No se pudo completar la copia diaria. Se reintentará durante el uso.\n{exc}")
 
     # El autocierre se ejecuta en una transacción propia al arrancar para que
     # permanezca guardado aunque después se rechace una anotación tardía.
@@ -1712,8 +1722,23 @@ def main() -> int:
                 QMessageBox.warning(None, "Contraseña incorrecta", "La contraseña no es válida. La sesión continúa bloqueada.")
 
         monitor = IdleMonitor(app, lock_session)
+        backup_timer = QTimer(window)
+        backup_timer.setInterval(15 * 60 * 1000)
+
+        def periodic_backup():
+            if QApplication.activeModalWidget() is not None or not window.isVisible():
+                return
+            try:
+                check_daily_backup()
+            except (OSError, ValueError, sqlite3.Error, zipfile.BadZipFile, RuntimeError):
+                window.statusBar().showMessage(
+                    "Copia diaria pendiente. Comprueba el espacio y los permisos.", 60000)
+
+        backup_timer.timeout.connect(periodic_backup)
+        backup_timer.start()
         window.show()
         result_code = app.exec()
+        backup_timer.stop()
         monitor.stop()
         if restoration_pending(paths):
             break

@@ -225,10 +225,48 @@ def create_backup(paths: DataPaths, *, kind: str = "manual",
     else:
         _mark_pending(paths, target)
     if kind == "daily":
-        daily = sorted(paths.backups.glob("daily-*.zip"), key=lambda p: p.stat().st_mtime, reverse=True)
-        for old in daily[keep_daily:]:
-            old.unlink(missing_ok=True)
+        prune_daily_backups(paths, keep_daily=keep_daily)
     return target
+
+
+def prune_daily_backups(paths: DataPaths, *, keep_daily: int = 30) -> None:
+    """Keep the newest daily backups and every copy awaiting external sync."""
+    if keep_daily < 1:
+        raise ValueError("Debe conservarse al menos una copia diaria")
+    pending_file = paths.backups / "external-pending.json"
+    try:
+        entries = json.loads(pending_file.read_text(encoding="utf-8"))
+        if not isinstance(entries, list) or any(
+            not isinstance(name, str) or not _safe_archive_name(name)
+            or "/" in name or not name.endswith(".zip") for name in entries
+        ):
+            return
+    except (OSError, ValueError):
+        # Without a reliable queue, never assume that an archive was synced.
+        return
+    pending = set(entries)
+    daily = sorted(paths.backups.glob("daily-*.zip"),
+                   key=lambda item: (item.stat().st_mtime, item.name), reverse=True)
+    for old in daily[keep_daily:]:
+        if old.name not in pending:
+            old.unlink(missing_ok=True)
+
+
+def ensure_daily_backup(paths: DataPaths, *, now: datetime | None = None) -> Path | None:
+    """Make at most one valid daily snapshot per UTC day under the instance lock."""
+    if restoration_pending(paths):
+        return None
+    moment = now or datetime.now(timezone.utc)
+    stamp = moment.astimezone(timezone.utc).strftime("%Y%m%d")
+    for archive in paths.backups.glob(f"daily-{stamp}T*.zip"):
+        try:
+            manifest = verify_backup(archive)
+            if manifest.get("kind") == "daily":
+                return None
+        except (OSError, ValueError, sqlite3.Error, zipfile.BadZipFile, RuntimeError, EOFError):
+            # Preserve damaged copies for diagnosis and create a valid replacement.
+            continue
+    return create_backup(paths, kind="daily", now=moment)
 
 
 def _write_pending(paths: DataPaths, entries: list[str]) -> None:
@@ -249,11 +287,14 @@ def _mark_pending(paths: DataPaths, archive: Path) -> None:
     if pending.exists():
         try:
             loaded = json.loads(pending.read_text(encoding="utf-8"))
-            if isinstance(loaded, list):
-                entries = [name for name in loaded
-                    if isinstance(name, str) and Path(name).name == name and name.endswith(".zip")]
-        except (OSError, json.JSONDecodeError):
-            entries = []
+            if not isinstance(loaded, list) or any(
+                not isinstance(name, str) or not _safe_archive_name(name)
+                or "/" in name or not name.endswith(".zip") for name in loaded
+            ):
+                raise ValueError("La cola de copias pendientes no es válida")
+            entries = loaded
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError("No se pudo leer la cola de copias pendientes") from exc
     if archive.name not in entries:
         entries.append(archive.name)
     _write_pending(paths, entries)
