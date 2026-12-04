@@ -6,6 +6,12 @@ from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
+from alembic.migration import MigrationContext
+from alembic.script import ScriptDirectory
+from sqlalchemy import inspect
+
+from gestion_centro.persistence.backups import create_backup
+from gestion_centro.paths import DataPaths
 from sqlalchemy.engine import Engine
 
 
@@ -17,7 +23,7 @@ def migration_root() -> Path:
     return Path(__file__).resolve().parents[3]
 
 
-def upgrade_database(engine: Engine) -> None:
+def _migration_config() -> Config:
     resource_root = migration_root()
     ini_path = resource_root / "alembic.ini"
     migrations_path = resource_root / "migrations"
@@ -28,6 +34,29 @@ def upgrade_database(engine: Engine) -> None:
         )
     config = Config(str(ini_path))
     config.set_main_option("script_location", str(migrations_path).replace("%", "%%"))
+    return config
+
+
+def upgrade_database(engine: Engine) -> None:
+    config = _migration_config()
     with engine.begin() as connection:
         config.attributes["connection"] = connection
         command.upgrade(config, "head")
+
+
+def upgrade_database_with_backup(engine: Engine, paths: DataPaths) -> Path | None:
+    """Preserve existing data before any schema change; fail closed on backup errors."""
+    config = _migration_config()
+    target = set(ScriptDirectory.from_config(config).get_heads())
+    with engine.connect() as connection:
+        tables = inspect(connection).get_table_names()
+        current = set(MigrationContext.configure(connection).get_current_heads())
+    if current == target:
+        return None
+    backup = None
+    if tables:
+        # Release pooled handles before backup and subsequent schema changes.
+        engine.dispose()
+        backup = create_backup(paths, kind="pre_operation")
+    upgrade_database(engine)
+    return backup

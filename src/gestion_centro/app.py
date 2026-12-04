@@ -32,7 +32,7 @@ from gestion_centro.auth.service import (
 from gestion_centro.paths import data_paths, ensure_data_directories
 from gestion_centro.demo_seed import seed_demo_data
 from gestion_centro.persistence.database import build_engine, build_session_factory, session_scope
-from gestion_centro.persistence.migrations import upgrade_database
+from gestion_centro.persistence.migrations import upgrade_database_with_backup
 from gestion_centro.domain.service import (
     close_expired_diary_days, create_agenda_item, list_agenda_items,
     set_agenda_item_status, has_health_access,
@@ -1589,7 +1589,7 @@ def main() -> int:
         return 1
     engine = build_engine(paths.database)
     try:
-        upgrade_database(engine)
+        upgrade_database_with_backup(engine, paths)
     except Exception as exc:
         QMessageBox.critical(None, "Error de base de datos", f"No se pudo preparar la base de datos de forma segura:\n{exc}")
         engine.dispose()
