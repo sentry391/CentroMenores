@@ -233,7 +233,7 @@ def test_pending_backup_sync_removes_temporary_copy_when_verification_fails(
         now=datetime(2026, 5, 12, tzinfo=timezone.utc))
     external = tmp_path / "usb"
     monkeypatch.setattr(backups, "verify_backup",
-        lambda _path: (_ for _ in ()).throw(ValueError("verificación simulada")))
+        lambda _path, **kwargs: (_ for _ in ()).throw(ValueError("verificación simulada")))
     with pytest.raises(ValueError, match="verificación simulada"):
         sync_pending_backups(paths, external)
     assert not (external / archive.name).exists()

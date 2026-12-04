@@ -78,7 +78,7 @@ def _validate_archive_paths(infos: list[zipfile.ZipInfo]) -> None:
                 nodes[key] = (original, is_file)
 
 
-def verify_backup(archive: Path) -> dict:
+def verify_backup(archive: Path, *, work_root: Path | None = None) -> dict:
     """Comprueba estructura, hashes y la integridad SQLite sin extraer el backup."""
     if not archive.is_file():
         raise FileNotFoundError(archive)
@@ -136,18 +136,16 @@ def verify_backup(archive: Path) -> dict:
                     digest.update(chunk)
             if digest.hexdigest() != expected:
                 raise ValueError(f"Integridad incorrecta en {name}")
-        with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as temp:
-            with bundle.open("database/centro.db", "r") as source:
-                shutil.copyfileobj(source, temp, length=1024 * 1024)
-            temp_path = Path(temp.name)
-        connection = sqlite3.connect(temp_path)
-        try:
-            result = connection.execute("PRAGMA integrity_check").fetchone()[0]
-            if result != "ok":
-                raise ValueError("La base de datos del backup no supera integrity_check")
-        finally:
-            connection.close()
-            temp_path.unlink(missing_ok=True)
+        # No sensitive SQLite snapshot is written to the system temporary directory.
+        root = work_root if work_root is not None else archive.parent
+        with tempfile.TemporaryDirectory(prefix="centro-verify-", dir=root) as directory:
+            temp_path = Path(directory) / "centro.db"
+            with bundle.open("database/centro.db", "r") as source, temp_path.open("wb") as target:
+                shutil.copyfileobj(source, target, length=1024 * 1024)
+            with closing(sqlite3.connect(temp_path)) as connection:
+                result = connection.execute("PRAGMA integrity_check").fetchone()[0]
+                if result != "ok":
+                    raise ValueError("La base de datos del backup no supera integrity_check")
         return manifest
 
 
@@ -165,7 +163,7 @@ def create_backup(paths: DataPaths, *, kind: str = "manual",
     target = paths.backups / f"{kind}-{stamp}-{uuid4().hex[:8]}.zip"
     temporary_archive = paths.backups / f".{target.name}.tmp"
     try:
-        with tempfile.TemporaryDirectory(prefix="centro-backup-") as temp_dir:
+        with tempfile.TemporaryDirectory(prefix="centro-backup-", dir=paths.root) as temp_dir:
             snapshot = Path(temp_dir) / "centro.db"
             source = sqlite3.connect(paths.database)
             destination = sqlite3.connect(snapshot)
@@ -215,7 +213,7 @@ def create_backup(paths: DataPaths, *, kind: str = "manual",
         try:
             external_root.mkdir(parents=True, exist_ok=True)
             shutil.copy2(target, external_temporary)
-            verify_backup(external_temporary)
+            verify_backup(external_temporary, work_root=paths.root)
             os.replace(external_temporary, external_root / target.name)
         except Exception:
             # La copia interna ya está verificada: un fallo en el USB no debe
@@ -325,7 +323,7 @@ def sync_pending_backups(paths: DataPaths, external_root: Path) -> list[Path]:
         temporary = external_root / f".{name}.tmp"
         try:
             shutil.copy2(source, temporary)
-            verify_backup(temporary)
+            verify_backup(temporary, work_root=paths.root)
             os.replace(temporary, target)
         except Exception:
             temporary.unlink(missing_ok=True)
@@ -401,7 +399,7 @@ def restore_backup(paths: DataPaths, archive: Path) -> Path:
     """
     if restoration_pending(paths):
         raise RuntimeError("Existe una restauración pendiente de recuperación")
-    manifest = verify_backup(archive)
+    manifest = verify_backup(archive, work_root=paths.root)
     ensure_data_directories(paths)
     # La copia previa es obligatoria y queda verificada antes de tocar nada.
     pre_restore = create_backup(paths, kind="pre_operation")
@@ -529,3 +527,13 @@ def restore_backup(paths: DataPaths, archive: Path) -> Path:
             raise
         _clear_restore_pending(paths)
     return pre_restore
+
+def cleanup_backup_workdirs(paths: DataPaths) -> None:
+    """Remove abandoned scratch directories after successful startup recovery."""
+    if restoration_pending(paths):
+        return
+    for root in (paths.root, paths.backups):
+        for prefix in ("centro-backup-", "centro-verify-", "centro-recovery-", "centro-restore-"):
+            for folder in root.glob(prefix + "*"):
+                if folder.is_dir() and not folder.is_symlink():
+                    shutil.rmtree(folder)

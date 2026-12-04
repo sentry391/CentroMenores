@@ -45,7 +45,7 @@ from gestion_centro.domain.documents import PersonalDocument
 from gestion_centro.domain.documents_service import register_document, list_documents, list_document_stays, update_document_metadata
 from gestion_centro.operations_ui import AuthorizationsDialog, OutingsDialog
 from gestion_centro.backups_ui import BackupDialog
-from gestion_centro.persistence.backups import create_backup, recover_interrupted_restore, restoration_pending, ensure_daily_backup
+from gestion_centro.persistence.backups import create_backup, recover_interrupted_restore, restoration_pending, ensure_daily_backup, cleanup_backup_workdirs
 from gestion_centro.care_ui import EducationDialog, HealthDialog
 from gestion_centro.expedientes_ui import ExpedientesDialog
 from gestion_centro.maintenance_ui import MaintenanceDialog
@@ -1591,6 +1591,7 @@ def main() -> int:
         return 1
     try:
         recovered = recover_interrupted_restore(paths)
+        cleanup_backup_workdirs(paths)
         if recovered:
             QMessageBox.information(None, "Recuperación completada",
                 "Se ha recuperado la copia previa a una restauración interrumpida.")

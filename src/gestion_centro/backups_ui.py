@@ -94,7 +94,7 @@ class BackupDialog(ResizableDialog):
         try:
             with session_scope(self.factory) as session:
                 self.require_admin(session, self.actor_id)
-            manifest = verify_backup(Path(item.text()))
+            manifest = verify_backup(Path(item.text()), work_root=self.paths.root)
             self.audit("backup_verified", Path(item.text()).name)
             QMessageBox.information(self, "Verificación correcta",
                 "Integridad correcta. Archivos incluidos: " + str(len(manifest["files"])))

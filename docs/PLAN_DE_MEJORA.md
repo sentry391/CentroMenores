@@ -22,7 +22,7 @@ Objetivo: facilitar el trabajo diario de los educadores y el acceso a la informa
 - [ ] BKP-02: restauración compatible con versiones anteriores. Migración en carpeta temporal y pruebas incorporadas; validación pendiente.
 - [ ] BKP-04: validación de nombres ZIP en Windows. Rechazo de nombres reservados, caracteres prohibidos y colisiones entre archivos y directorios; pruebas incorporadas, validación pendiente.
 - [ ] BKP-05/06: periodicidad y conservación de copias pendientes. Comprobación cada 15 minutos durante sesión visible, una copia válida por día UTC y protección de pendientes frente a purga. Pruebas incorporadas; validación pendiente.
-- [ ] BKP-07: temporales en almacenamiento protegido.
-- [ ] DIA-04: reconciliación de documentos físicos y base de datos.
+- [ ] BKP-07: temporales en almacenamiento del centro y limpieza tras recuperación; validación pendiente. El cifrado del volumen sigue siendo requisito.
+- [ ] DIA-04: reconciliación de documentos físicos y base de datos mediante conteos sin nombres ni contenido; validación pendiente.
 
 No marcar una tarea como completada hasta comprobar sus pruebas. No utilizar expedientes reales durante esta fase. Mantener las migraciones históricas.

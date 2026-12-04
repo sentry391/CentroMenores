@@ -40,7 +40,7 @@ class BackupDialog(ResizableDialog):
         if not filename:
             return
         try:
-            manifest = verify_backup(Path(filename))
+            manifest = verify_backup(Path(filename), work_root=self.paths.root)
             QMessageBox.information(self, "Copia válida",
                 f"Integridad comprobada. Tipo: {manifest.get('kind')}\nFecha: {manifest.get('created_at')}\nArchivos: {len(manifest.get('files', {}))}")
         except (OSError, ValueError, KeyError) as exc:
