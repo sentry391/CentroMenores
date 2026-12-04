@@ -32,13 +32,50 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+_WINDOWS_RESERVED = {
+    "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+    *(f"COM{digit}" for digit in "123456789¹²³"),
+    *(f"LPT{digit}" for digit in "123456789¹²³"),
+}
+
+
 def _safe_archive_name(name: str) -> bool:
-    if not isinstance(name, str) or not name or "\x00" in name or "\\" in name or ":" in name:
+    if not isinstance(name, str) or not name:
         return False
-    if any(part in {"", ".", ".."} for part in name.split("/")):
-        return False
-    path = PurePosixPath(name)
-    return not path.is_absolute()
+    for part in name.split("/"):
+        if not part or part in {".", ".."} or part.endswith((".", " ")):
+            return False
+        if any(ord(char) < 32 or char in '<>:"\\|?*' for char in part):
+            return False
+        if part.split(".", 1)[0].rstrip(" ").upper() in _WINDOWS_RESERVED:
+            return False
+        # Reject components that exceed the common NTFS UTF-16 limit.
+        try:
+            if len(part.encode("utf-16-le")) // 2 > 255:
+                return False
+        except UnicodeEncodeError:
+            return False
+    return not PurePosixPath(name).is_absolute()
+
+
+def _validate_archive_paths(infos: list[zipfile.ZipInfo]) -> None:
+    """Reject ambiguous Windows paths, including directory/file collisions."""
+    nodes: dict[tuple[str, ...], tuple[tuple[str, ...], bool]] = {}
+    for info in infos:
+        name = info.filename
+        if info.orig_filename != name or not _safe_archive_name(name):
+            raise ValueError("El backup contiene rutas no seguras")
+        parts = tuple(name.split("/"))
+        for length in range(1, len(parts) + 1):
+            original = parts[:length]
+            key = tuple(part.casefold() for part in original)
+            is_file = length == len(parts)
+            previous = nodes.get(key)
+            if previous is not None:
+                if previous != (original, is_file) or is_file:
+                    raise ValueError("El backup contiene rutas duplicadas o incompatibles con Windows")
+            else:
+                nodes[key] = (original, is_file)
 
 
 def verify_backup(archive: Path) -> dict:
@@ -52,8 +89,7 @@ def verify_backup(archive: Path) -> dict:
             raise ValueError("El backup supera el número máximo de archivos permitido")
         if len(names) != len(set(names)):
             raise ValueError("El backup contiene rutas duplicadas")
-        if any(not _safe_archive_name(name) for name in names):
-            raise ValueError("El backup contiene rutas no seguras")
+        _validate_archive_paths(infos)
         total_size = sum(info.file_size for info in infos)
         if total_size > MAX_BACKUP_TOTAL_UNCOMPRESSED_BYTES:
             raise ValueError("El backup supera el tamaño total descomprimido permitido")
